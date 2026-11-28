@@ -13,3 +13,4 @@ scikit-learn
 reportlab
 openai
 # PostgreSQL (optional):  psycopg[binary]>=3.1
+psycopg[binary]>=3.1

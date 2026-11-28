@@ -1,0 +1,20 @@
+# docker compose up --build   ->  http://localhost:8000   (PostgreSQL instead of SQLite; not tested in the build environment)
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_USER: knee, POSTGRES_PASSWORD: knee, POSTGRES_DB: knee }
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U knee"], interval: 3s, retries: 20 }
+  app:
+    build: .
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["8000:8000"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://knee:knee@db:5432/knee
+      SECRET_KEY: change-me
+      STORAGE_DIR: /data/storage
+      # LLM_API_KEY: ...  LLM_BASE_URL: ...  LLM_MODEL: ...
+    volumes:
+      - examdata:/data
+      - ./backend/artifacts:/app/backend/artifacts:ro
+volumes: { pgdata: {}, examdata: {} }

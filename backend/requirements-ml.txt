@@ -1,0 +1,5 @@
+# Only needed when real trained models are placed in artifacts/ (demo mode runs without these).
+# CPU-only hosts: add  --extra-index-url https://download.pytorch.org/whl/cpu  as the first line.
+torch
+torchvision
+joblib

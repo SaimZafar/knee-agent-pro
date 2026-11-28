@@ -2,6 +2,8 @@
  
 > **Research prototype. Not a medical device. Not for diagnosis or treatment decisions.** A qualified radiologist must review any real exam.
  
+**Live demo:** https://knee-agent-pro.vercel.app (frontend on Vercel, API on Railway with PostgreSQL)
+ 
 Upload a knee MRI exam (three MRNet `.npy` volumes: sagittal, coronal, axial). The app returns probabilities for **abnormal / ACL tear / meniscal tear**, shows **which slices contributed most** to each score, writes an agent report, keeps a per-exam chat, and exports a PDF. Everything is stored per user in a SQL database.
  
 The ML pipeline (ResNet18 per plane, logistic stacker, exact per-slice contributions, number-grounding check) lives in `backend/app/ml/`. The LLM agent is optional: without a key the app still gives real model predictions, evidence slices, a template report and rule-based chat.
@@ -13,6 +15,7 @@ The ML pipeline (ResNet18 per plane, logistic stacker, exact per-slice contribut
 | Database | SQLAlchemy 2.0 ORM. SQLite by default, PostgreSQL by changing `DATABASE_URL` |
 | Frontend | React 18 + TypeScript + Vite + React Router (no UI library, plain CSS in `src/styles.css`) |
 | ML | PyTorch (only when real models are present), NumPy; LLM via any OpenAI-compatible API (optional) |
+| Hosting | Railway (API + PostgreSQL + volume), Vercel (static frontend) |
  
 ## MVC layout
 ```
@@ -45,7 +48,7 @@ npm run dev                                               # http://localhost:517
 Open the app and click **Fill in the demo account** (`demo@knee.ai` / `demo1234`). A synthetic exam with two analyses is created on first start.
  
 **One-process mode:** `cd frontend && npm install && npm run build`, then run only the backend. FastAPI serves `frontend/dist` on :8000. A pre-built `dist/` is included in this zip, so starting just the backend already serves the full app.
-**Docker:** `docker compose up --build` (app + PostgreSQL) on :8000.
+**Docker:** `docker compose up --build` (app + PostgreSQL) on :8000. For the API-only image used on Railway see `backend/Dockerfile` and the Deployment section below.
  
 Always start `uvicorn` from the `backend/` folder (paths like `artifacts`, `kb`, `storage` are relative to it).
  
@@ -72,8 +75,34 @@ Without artifacts the app runs in **DEMO mode**: placeholder numbers derived fro
 ## Optional LLM agent
 The LLM is optional. Set `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` in `backend/.env` (Groq, OpenRouter, OpenAI, a local server...), then restart; the header shows `LLM on`. The model must support tool calling. If the provider errors or rate-limits, the app falls back to the template report. Example (OpenRouter): `LLM_BASE_URL=https://openrouter.ai/api/v1`, `LLM_MODEL=google/gemma-4-31b-it:free`. Tools: `classify_exam`, `explain_evidence`, `search_guidelines`. Every percentage or decimal in the LLM's text must match a number returned by a tool, otherwise the text is replaced by the template report and the rejected numbers are shown.
  
+## Deployment (Railway + Vercel)
+The backend (FastAPI + trained models + PostgreSQL) runs on Railway; the React frontend runs on Vercel.
+ 
+**Backend on Railway**
+1. New Project, deploy from the GitHub repo, set the service **Root Directory** to `backend` (it builds `backend/Dockerfile`: CPU-only PyTorch, starts via `start.sh`).
+2. Add a PostgreSQL database and a volume mounted at `/data`.
+3. Variables:
+```
+DATABASE_URL=${{Postgres.DATABASE_URL}}
+SECRET_KEY=<long random string>
+STORAGE_DIR=/data/storage
+SEED_DEMO=false
+FOLDS_TO_USE=0
+CORS_ORIGINS=https://<your-app>.vercel.app
+```
+4. Generate a public domain and open `/api/system/status`: `"demo": false` means the trained models loaded.
+**Frontend on Vercel**
+1. Import the repo, set **Root Directory** to `frontend`.
+2. Environment variable `VITE_API_URL=https://<your-service>.up.railway.app` (no trailing slash; it is baked in at build time).
+3. Deploy, then put the Vercel URL into Railway's `CORS_ORIGINS`.
+**Notes**
+- The model files in `backend/artifacts/` must be in the repo, or set `MODEL_BASE_URL` to a folder URL that serves `stack.json` and the `f<k>_<plane>.pt` files; `start.sh` downloads missing files at startup.
+- A Railway `postgres://` or `postgresql://` URL is converted automatically to the `psycopg` driver.
+- `CORS_ORIGIN_REGEX` (optional) also allows Vercel preview URLs, e.g. `https://<your-app>.*\.vercel\.app`.
+- Railway's free trial is limited (30 days / $5); the API stops when it ends, the frontend stays up.
+ 
 ## Configuration
-`DATABASE_URL`, `SECRET_KEY`, `SEED_DEMO`, `CORS_ORIGINS`, `MAX_UPLOAD_MB`, `ARTIFACTS`, `FOLDS_TO_USE`, `KB_DIR`, `STORAGE_DIR`, `STATIC_DIR`, `LLM_*`. See `backend/.env.example`. Exam volumes are stored under `STORAGE_DIR/exams/<id>/`. To test the upload form without data: `python scripts/make_sample_exam.py sample_exam 42` writes three synthetic `.npy` files.
+`DATABASE_URL`, `SECRET_KEY`, `SEED_DEMO`, `CORS_ORIGINS`, `CORS_ORIGIN_REGEX`, `MAX_UPLOAD_MB`, `ARTIFACTS`, `FOLDS_TO_USE`, `MODEL_BASE_URL` (deploy only, read by `start.sh`), `KB_DIR`, `STORAGE_DIR`, `STATIC_DIR`, `LLM_*`. See `backend/.env.example`. Exam volumes are stored under `STORAGE_DIR/exams/<id>/`. To test the upload form without data: `python scripts/make_sample_exam.py sample_exam 42` writes three synthetic `.npy` files.
  
 ## Tests
 ```bash
@@ -95,5 +124,6 @@ API tests cover auth, ownership isolation, upload validation, slice images, anal
 - **AI coding assistants used:** Claude (Anthropic), for debugging and parts of the code.
 - **Originality / timeline:** The whole project (web app, ML pipeline and model training) was built during the hackathon period.
 ## Limitations
-Single-centre training data; evaluation at exam level without patient identifiers; official validation split explored earlier (not a pristine test); no external validation; fast mode uses thresholds tuned on full-mode predictions, so threshold calls are only shown in full mode; uncertainty flags are heuristics, not validated. Production use would also need migrations (Alembic), rate limiting, audit logging and a real privacy and security review: uploaded exams are stored unencrypted on local disk.
+Single-centre training data; evaluation at exam level without patient identifiers; official validation split explored earlier (not a pristine test); no external validation; fast mode uses thresholds tuned on full-mode predictions, so threshold calls are only shown in full mode; uncertainty flags are heuristics, not validated. Production use would also need migrations (Alembic), rate limiting, audit logging and a real privacy and security review: uploaded exams are stored unencrypted on local disk. The hosted demo runs on a trial-tier server with one fold model (`FOLDS_TO_USE=0`), so latency and ensemble spread differ from a full five-fold setup.
+ 
  
